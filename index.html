@@ -180,7 +180,7 @@
             top: 0;
             bottom: 0;
             opacity: 0.28;
-            transition: width 0.14s linear;
+            transition: width 0.16s linear;
             pointer-events: none;
         }
 
@@ -189,11 +189,12 @@
             position: absolute;
             top: 50%;
             transform: translate(-10%, -50%);
-            transition: left 0.14s linear;
+            transition: left 0.16s linear;
             z-index: 10;
             display: flex;
             align-items: center;
             filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+            will-change: left;
         }
 
         /* Финишная арка */
@@ -325,7 +326,7 @@
         <div id="local-warning-banner" class="hidden mb-4 rounded-2xl bg-amber-500/20 border border-amber-400/50 px-4 py-3 text-amber-200 text-xs sm:text-sm flex items-start gap-3">
             <span class="text-lg leading-none">⚠️</span>
             <div>
-                <strong>Файл открыт локально или в предпросмотре.</strong> Чтобы гости могли подключаться со смартфонов по QR-коду, загрузите этот <code>index.html</code> в ваш репозиторий <strong>GitHub Pages</strong> (<code>https://gordeev51.github.io/RZD-Race/</code>) и откройте игру по этой HTTPS-ссылке.
+                <strong>Файл открыт локально или в предпросмотре.</strong> Чтобы гости могли подключаться со смартфонов по QR-коду, откройте игру по вашей ссылке <strong>GitHub Pages</strong> (<code>https://gordeev51.github.io/rzd-race/</code>).
             </div>
         </div>
 
@@ -668,7 +669,7 @@
                     </div>
                 </div>
 
-                <button id="btn-player-shake" class="w-full aspect-square max-w-[240px] rounded-full btn-rzd border-4 border-yellow-400/80 flex flex-col items-center justify-center p-6 select-none active:scale-95 transition-transform">
+                <button id="btn-player-shake" class="w-full aspect-square max-w-[240px] rounded-full btn-rzd border-4 border-yellow-400/80 flex flex-col items-center justify-center p-6 select-none active:scale-95 transition-transform touch-manipulation">
                     <span class="text-5xl mb-2">📱⚡</span>
                     <span class="font-display font-black text-lg text-white leading-tight">ТРЯСИ ТЕЛЕФОН<br>ИЛИ ЖМИ!</span>
                 </button>
@@ -711,7 +712,11 @@
             { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
             { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
         ];
-        let currentBrokerIndex = 0;
+        // Если в URL передан индекс брокера (?b=0 или ?b=1), подключаемся строго к нему
+        const forcedBrokerParam = params.get('b');
+        let currentBrokerIndex = (forcedBrokerParam !== null && !isNaN(parseInt(forcedBrokerParam, 10)))
+            ? parseInt(forcedBrokerParam, 10) % MQTT_BROKERS.length
+            : 0;
 
         const TOPIC_BASE = `rzd_ny2027_express/${ROOM_ID}`;
         const TOPIC_STATE = `${TOPIC_BASE}/state`;
@@ -719,14 +724,15 @@
         const TOPIC_CMD = `${TOPIC_BASE}/cmd`;
         const TOPIC_CLEAR = `${TOPIC_BASE}/clear`;
 
-        // Формирование корректного URL для подключения участников
+        // Формирование корректного URL для подключения участников (с зашитым брокером)
         function getJoinUrl() {
             const cleanBase = `${window.location.origin}${window.location.pathname}`;
-            return `${cleanBase}?mode=player&room=${ROOM_ID}`;
+            return `${cleanBase}?mode=player&room=${ROOM_ID}&b=${currentBrokerIndex}`;
         }
 
         // Отрисовка QR-кода (QRCode.js + автоматический резерв через API-картинку)
         function renderQRCode(containerEl, text, size) {
+            if (!containerEl) return;
             containerEl.innerHTML = '';
             try {
                 if (typeof QRCode !== 'undefined') {
@@ -748,6 +754,16 @@
             img.height = size;
             img.className = 'rounded-lg';
             containerEl.appendChild(img);
+        }
+
+        function refreshQRCodes() {
+            const joinUrl = getJoinUrl();
+            const urlInput = document.getElementById('host-join-url');
+            if (urlInput) urlInput.value = joinUrl;
+            const hostQr = document.getElementById('host-qrcode');
+            if (hostQr && MODE === 'host') renderQRCode(hostQr, joinUrl, 168);
+            const screenQr = document.getElementById('screen-qrcode');
+            if (screenQr && MODE === 'screen') renderQRCode(screenQr, joinUrl, 196);
         }
 
         // Уведомления (Toast) вместо alert()
@@ -886,7 +902,6 @@
                     <circle cx="107" cy="37" r="3" fill="#FEF08A"/>
                 </svg>`;
             }
-            // По умолчанию: Детализированные сани Деда Мороза с мешком подарков и искрами
             return `
             <svg width="${size * 1.55}" height="${size}" viewBox="0 0 130 68" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <circle cx="8" cy="44" r="3" fill="#FFD700" opacity="0.9"/>
@@ -927,7 +942,6 @@
         let roomState = { ...DEFAULT_ROOM_STATE };
         let playersMap = {}; // { [playerId]: playerObj }
 
-        // Локальный BroadcastChannel для мгновенной синхронизации вкладок на одном ПК
         const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`rzd_express_${ROOM_ID}`) : null;
         let mqttClient = null;
         let mqttConnected = false;
@@ -969,26 +983,29 @@
                 mqttClient = null;
             }
 
-            const broker = MQTT_BROKERS[brokerIdx % MQTT_BROKERS.length];
+            currentBrokerIndex = brokerIdx % MQTT_BROKERS.length;
+            const broker = MQTT_BROKERS[currentBrokerIndex];
             setSyncBadge('connecting', `🟡 Подключение (${broker.name})...`);
 
             const clientId = `rzd_${MODE}_${ROOM_ID}_${Math.random().toString(16).slice(2, 9)}`;
 
-            // Если первый брокер не ответил за 5 секунд — переключаемся на резервный
+            // Только Хост может автоматически переключиться на резервный брокер,
+            // чтобы телефоны не уходили на другой сервер без ведома Хоста
             clearTimeout(brokerFallbackTimer);
-            brokerFallbackTimer = setTimeout(() => {
-                if (!mqttConnected && brokerIdx < MQTT_BROKERS.length - 1) {
-                    currentBrokerIndex = brokerIdx + 1;
-                    connectMqttBroker(currentBrokerIndex);
-                }
-            }, 5000);
+            if (MODE === 'host' && currentBrokerIndex < MQTT_BROKERS.length - 1) {
+                brokerFallbackTimer = setTimeout(() => {
+                    if (!mqttConnected) {
+                        connectMqttBroker(currentBrokerIndex + 1);
+                    }
+                }, 6000);
+            }
 
             try {
                 mqttClient = mqtt.connect(broker.url, {
                     clientId,
                     clean: true,
-                    connectTimeout: 7000,
-                    reconnectPeriod: 2500,
+                    connectTimeout: 8000,
+                    reconnectPeriod: 2000,
                     keepalive: 25
                 });
 
@@ -996,6 +1013,10 @@
                     clearTimeout(brokerFallbackTimer);
                     mqttConnected = true;
                     setSyncBadge('ok', `🟢 Связь с сервером: ОК (${broker.name})`);
+
+                    if (MODE === 'host') {
+                        refreshQRCodes();
+                    }
 
                     mqttClient.subscribe([TOPIC_STATE, TOPIC_PLAYERS, TOPIC_CMD, TOPIC_CLEAR], { qos: 0 }, (err) => {
                         if (err) {
@@ -1006,6 +1027,10 @@
                             mqttPublish(TOPIC_STATE, roomState, true);
                         } else {
                             mqttPublish(TOPIC_CMD, { action: 'request_sync' }, false);
+                            // Если игрок уже вошёл и переподключился — отправляем своё актуальное состояние
+                            if (MODE === 'player' && myPlayerId && playersMap[myPlayerId]) {
+                                mqttPublish(`${TOPIC_BASE}/players/${myPlayerId}`, playersMap[myPlayerId], false);
+                            }
                         }
                     });
                 });
@@ -1041,18 +1066,49 @@
                         const playerId = topic.split('/').pop();
                         if (!payload || payload._deleted) {
                             delete playersMap[playerId];
+                            if (MODE === 'host') postBC({ type: 'PLAYER_DELETE', id: playerId });
                         } else {
+                            // Защита от отката прогресса собственного игрока старым эхо-пакетом
+                            if (MODE === 'player' && playerId === myPlayerId && roomState.status === 'racing') {
+                                const localProg = playersMap[playerId] ? (playersMap[playerId].progress || 0) : 0;
+                                if ((payload.progress || 0) < localProg) {
+                                    return;
+                                }
+                            }
+                            const isNewPlayer = !playersMap[playerId];
                             playersMap[playerId] = payload;
+
+                            // Хост мгновенно дублирует обновление на Второй экран через BroadcastChannel
+                            if (MODE === 'host') {
+                                postBC({ type: 'PLAYER_UPSERT', payload });
+                                // Если зашёл новый игрок — сразу высылаем ему актуальное состояние гонки
+                                if (isNewPlayer) {
+                                    mqttPublish(TOPIC_STATE, roomState, true);
+                                }
+                            }
                         }
                         onStateUpdated();
                     } else if (topic === TOPIC_CLEAR) {
                         playersMap = {};
+                        if (MODE === 'host') postBC({ type: 'PLAYERS_CLEAR' });
                         onStateUpdated();
-                    } else if (topic === TOPIC_CMD && payload && payload.action === 'request_sync' && MODE === 'host') {
-                        mqttPublish(TOPIC_STATE, roomState, true);
-                        Object.values(playersMap).forEach(p => {
-                            mqttPublish(`${TOPIC_BASE}/players/${p.id}`, p, false);
-                        });
+                    } else if (topic === TOPIC_CMD && payload) {
+                        if (payload.action === 'request_sync' && MODE === 'host') {
+                            mqttPublish(TOPIC_STATE, roomState, true);
+                            Object.values(playersMap).forEach(p => {
+                                mqttPublish(`${TOPIC_BASE}/players/${p.id}`, p, false);
+                            });
+                        } else if (payload.action === 'reset_race' && MODE === 'player') {
+                            if (myPlayerId && playersMap[myPlayerId]) {
+                                playersMap[myPlayerId] = {
+                                    ...playersMap[myPlayerId],
+                                    progress: 0,
+                                    finishedAt: null,
+                                    shakes: 0
+                                };
+                                renderPlayerView();
+                            }
+                        }
                     }
                 });
             } catch (err) {
@@ -1107,14 +1163,15 @@
             playersMap[player.id] = player;
             onStateUpdated();
             postBC({ type: 'PLAYER_UPSERT', payload: player });
-            mqttPublish(`${TOPIC_BASE}/players/${player.id}`, player, true);
+            // Отправляем с retain: false, чтобы публичный брокер не резал частые пакеты
+            mqttPublish(`${TOPIC_BASE}/players/${player.id}`, player, false);
         }
 
         function removePlayer(playerId) {
             delete playersMap[playerId];
             onStateUpdated();
             postBC({ type: 'PLAYER_DELETE', id: playerId });
-            mqttPublish(`${TOPIC_BASE}/players/${playerId}`, { _deleted: true }, true);
+            mqttPublish(`${TOPIC_BASE}/players/${playerId}`, { _deleted: true }, false);
         }
 
         function clearAllPlayers() {
@@ -1122,7 +1179,7 @@
             playersMap = {};
             onStateUpdated();
             postBC({ type: 'PLAYERS_CLEAR' });
-            ids.forEach(id => mqttPublish(`${TOPIC_BASE}/players/${id}`, { _deleted: true }, true));
+            ids.forEach(id => mqttPublish(`${TOPIC_BASE}/players/${id}`, { _deleted: true }, false));
             mqttPublish(TOPIC_CLEAR, { at: Date.now() }, false);
         }
 
@@ -1186,7 +1243,6 @@
             document.getElementById('view-host').classList.remove('hidden');
             document.getElementById('host-room-code').textContent = ROOM_ID;
 
-            // Проверка на локальный запуск или песочницу
             const href = window.location.href || '';
             const isLocalOrSandbox =
                 window.location.protocol === 'file:' ||
@@ -1197,11 +1253,8 @@
                 document.getElementById('local-warning-banner').classList.remove('hidden');
             }
 
-            const joinUrl = getJoinUrl();
-            document.getElementById('host-join-url').value = joinUrl;
-            renderQRCode(document.getElementById('host-qrcode'), joinUrl, 168);
+            refreshQRCodes();
 
-            // Кнопка копирования ссылки (document.execCommand для совместимости с iframe)
             document.getElementById('btn-copy-url').onclick = () => {
                 const input = document.getElementById('host-join-url');
                 input.select();
@@ -1213,25 +1266,21 @@
                 }
             };
 
-            // Открыть второй экран
             document.getElementById('btn-open-screen').onclick = () => {
-                const screenUrl = `${window.location.pathname}?mode=screen&room=${ROOM_ID}`;
+                const screenUrl = `${window.location.pathname}?mode=screen&room=${ROOM_ID}&b=${currentBrokerIndex}`;
                 window.open(screenUrl, `rzd_screen_${ROOM_ID}`, 'width=1280,height=720');
             };
 
-            // Открыть вкладку игрока для теста
             document.getElementById('btn-open-player-tab').onclick = () => {
-                const playerUrl = `${window.location.pathname}?mode=player&room=${ROOM_ID}`;
+                const playerUrl = `${window.location.pathname}?mode=player&room=${ROOM_ID}&b=${currentBrokerIndex}`;
                 window.open(playerUrl, '_blank');
             };
 
-            // Новая комната
             document.getElementById('btn-new-room').onclick = () => {
                 const nextRoom = String(Math.floor(1000 + Math.random() * 9000));
                 window.location.href = `${window.location.pathname}?mode=host&room=${nextRoom}`;
             };
 
-            // Старт гонки (3-2-1)
             document.getElementById('btn-start-race').onclick = () => {
                 if (Object.keys(playersMap).length === 0) {
                     showToast('Добавьте участников или 6 ботов перед стартом!', 'error');
@@ -1257,7 +1306,6 @@
                 }, 1000);
             };
 
-            // Пауза
             document.getElementById('btn-pause-race').onclick = () => {
                 clearInterval(countdownTimer);
                 stopBotLoop();
@@ -1267,10 +1315,10 @@
                 }
             };
 
-            // Сброс / Новый заезд
             document.getElementById('btn-reset-race').onclick = () => {
                 clearInterval(countdownTimer);
                 stopBotLoop();
+                mqttPublish(TOPIC_CMD, { action: 'reset_race' }, false);
                 Object.values(playersMap).forEach(p => {
                     upsertPlayer({ ...p, progress: 0, finishedAt: null, shakes: 0 });
                 });
@@ -1278,7 +1326,6 @@
                 showToast('Заезд сброшен! Все на старте.', 'success');
             };
 
-            // Очистить всех игроков
             document.getElementById('btn-clear-players').onclick = async () => {
                 const ok = await showConfirm('Очистить всех игроков?', 'Все подключённые участники и боты будут удалены из комнаты.');
                 if (ok) {
@@ -1289,7 +1336,6 @@
                 }
             };
 
-            // Ползунок чувствительности / длительности
             const sliderStep = document.getElementById('slider-step');
             sliderStep.oninput = () => {
                 const val = parseFloat(sliderStep.value);
@@ -1297,7 +1343,6 @@
                 publishRoomState({ stepPercent: val });
             };
 
-            // Панель форматирования стиля
             document.getElementById('input-title').oninput = (e) => publishRoomState({ title: e.target.value });
             document.getElementById('input-subtitle').oninput = (e) => publishRoomState({ subtitle: e.target.value });
             document.getElementById('select-theme').onchange = (e) => publishRoomState({ theme: e.target.value });
@@ -1311,7 +1356,6 @@
             document.getElementById('toggle-sound').onchange = (e) => publishRoomState({ soundEnabled: e.target.checked });
             document.getElementById('toggle-screen-qr').onchange = (e) => publishRoomState({ showQrOnScreen: e.target.checked });
 
-            // Добавить 6 ботов
             document.getElementById('btn-add-bots').onclick = () => {
                 const existingCount = Object.keys(playersMap).length;
                 for (let i = 0; i < 6; i++) {
@@ -1439,11 +1483,13 @@
         // =====================================================================
         // 7. ЛОГИКА ВТОРОГО ЭКРАНА / ЭКРАНА ЗАЛА (SCREEN)
         // =====================================================================
+        let lastScreenLayoutKey = '';
+
         function initScreenView() {
             document.getElementById('view-screen').classList.remove('hidden');
             document.getElementById('screen-room-code').textContent = ROOM_ID;
 
-            renderQRCode(document.getElementById('screen-qrcode'), getJoinUrl(), 196);
+            refreshQRCodes();
 
             document.getElementById('btn-fullscreen').onclick = () => {
                 if (!document.fullscreenElement) {
@@ -1453,7 +1499,6 @@
                 }
             };
 
-            // Горячая клавиша Q / Й для показа/скрытия QR-кода на втором экране
             window.addEventListener('keydown', (e) => {
                 if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
                     roomState.showQrOnScreen = !roomState.showQrOnScreen;
@@ -1504,55 +1549,81 @@
                 podiumOverlay.classList.remove('flex');
             }
 
-            // Отрисовка дорожек (автомасштабирование высоты под 6–12+ игроков)
             const container = document.getElementById('screen-lanes-container');
             const emptyState = document.getElementById('screen-empty-state');
 
             if (players.length === 0) {
                 container.innerHTML = '';
+                lastScreenLayoutKey = '';
                 emptyState.classList.remove('hidden');
                 return;
             }
             emptyState.classList.add('hidden');
 
-            const count = players.length;
-            const vehicleSize = count <= 6 ? 54 : count <= 9 ? 42 : 34;
-            const nameSize = count <= 6 ? 'text-sm sm:text-base' : count <= 9 ? 'text-xs sm:text-sm' : 'text-xs';
-
             const rankMap = {};
             sorted.forEach((p, i) => { rankMap[p.id] = i + 1; });
 
-            container.innerHTML = players.map(p => {
+            // Пересоздаём DOM дорожек только если изменился состав игроков или вид транспорта
+            const layoutKey = players.map(p => p.id).join('|') + '::' + roomState.vehicle;
+            if (layoutKey !== lastScreenLayoutKey) {
+                lastScreenLayoutKey = layoutKey;
+                const count = players.length;
+                const vehicleSize = count <= 6 ? 54 : count <= 9 ? 42 : 34;
+                const nameSize = count <= 6 ? 'text-sm sm:text-base' : count <= 9 ? 'text-xs sm:text-sm' : 'text-xs';
+
+                container.innerHTML = players.map(p => {
+                    const pct = Math.min(100, Math.max(0, p.progress || 0));
+                    const leftPct = (pct * 0.86).toFixed(2);
+                    const rank = rankMap[p.id];
+                    const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+
+                    return `
+                    <div class="railway-lane flex-1 min-h-[38px] px-3" data-lane-id="${escapeHtml(p.id)}">
+                        <div class="railway-tracks"></div>
+                        <div class="progress-trail" style="width: ${pct}%; background: linear-gradient(90deg, transparent, ${p.color});"></div>
+
+                        <div class="relative z-20 flex items-center gap-2 bg-slate-950/80 px-2.5 py-1 rounded-lg border border-white/15 shadow">
+                            <span class="lane-medal font-bold text-yellow-400 text-xs">${medal}</span>
+                            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                            <span class="font-display font-bold ${nameSize} text-white whitespace-nowrap">${escapeHtml(p.name)}</span>
+                        </div>
+
+                        <div class="vehicle-wrapper" style="left: ${leftPct}%;">
+                            ${getVehicleSVG(roomState.vehicle, p.color, vehicleSize)}
+                        </div>
+
+                        <div class="lane-pct ml-auto relative z-20 font-mono font-bold text-xs text-slate-200 bg-slate-950/70 px-2 py-0.5 rounded-md">
+                            ${Math.round(pct)}%
+                        </div>
+                    </div>`;
+                }).join('');
+                return;
+            }
+
+            // Плавное обновление позиций без перерисовки DOM (60 FPS)
+            players.forEach(p => {
+                const lane = container.querySelector(`[data-lane-id="${CSS.escape(p.id)}"]`);
+                if (!lane) return;
                 const pct = Math.min(100, Math.max(0, p.progress || 0));
                 const leftPct = (pct * 0.86).toFixed(2);
                 const rank = rankMap[p.id];
                 const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
 
-                return `
-                <div class="railway-lane flex-1 min-h-[38px] px-3">
-                    <div class="railway-tracks"></div>
-                    <div class="progress-trail" style="width: ${pct}%; background: linear-gradient(90deg, transparent, ${p.color});"></div>
+                const vehicleEl = lane.querySelector('.vehicle-wrapper');
+                const trailEl = lane.querySelector('.progress-trail');
+                const pctEl = lane.querySelector('.lane-pct');
+                const medalEl = lane.querySelector('.lane-medal');
 
-                    <div class="relative z-20 flex items-center gap-2 bg-slate-950/80 px-2.5 py-1 rounded-lg border border-white/15 shadow">
-                        <span class="font-bold text-yellow-400 text-xs">${medal}</span>
-                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-                        <span class="font-display font-bold ${nameSize} text-white whitespace-nowrap">${escapeHtml(p.name)}</span>
-                    </div>
-
-                    <div class="vehicle-wrapper" style="left: ${leftPct}%;">
-                        ${getVehicleSVG(roomState.vehicle, p.color, vehicleSize)}
-                    </div>
-
-                    <div class="ml-auto relative z-20 font-mono font-bold text-xs text-slate-200 bg-slate-950/70 px-2 py-0.5 rounded-md">
-                        ${Math.round(pct)}%
-                    </div>
-                </div>`;
-            }).join('');
+                if (vehicleEl) vehicleEl.style.left = `${leftPct}%`;
+                if (trailEl) trailEl.style.width = `${pct}%`;
+                if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+                if (medalEl) medalEl.textContent = medal;
+            });
         }
 
         function renderPodium(sorted) {
             const top3El = document.getElementById('podium-top3');
-            const order = [1, 0, 2]; // 2-е место слева, 1-е в центре, 3-е справа
+            const order = [1, 0, 2];
             const heights = ['h-28', 'h-36', 'h-24'];
             const medals = ['🥈', '🥇', '🥉'];
             const borders = ['border-slate-300', 'border-yellow-400', 'border-amber-600'];
@@ -1600,7 +1671,6 @@
             const btnJoin = document.getElementById('btn-player-join');
             const nameInput = document.getElementById('player-name-input');
 
-            // Подставляем сохранённое имя, если участник уже играл
             try {
                 const savedName = localStorage.getItem('rzd_player_name');
                 if (savedName) nameInput.value = savedName;
@@ -1616,7 +1686,6 @@
 
                 sound.init();
 
-                // На iOS запрашиваем права на акселерометр прямо по клику на «ПОЕХАЛИ!»
                 if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
                     await requestIOSMotionPermission(true);
                 }
@@ -1637,6 +1706,7 @@
                 };
 
                 upsertPlayer(playerObj);
+                mqttPublish(TOPIC_CMD, { action: 'request_sync' }, false);
 
                 document.getElementById('player-join-card').classList.add('hidden');
                 document.getElementById('player-game-card').classList.remove('hidden');
@@ -1648,7 +1718,10 @@
             };
 
             const shakeBtn = document.getElementById('btn-player-shake');
-            shakeBtn.addEventListener('click', () => triggerShake(1.0));
+            shakeBtn.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                triggerShake(1.0);
+            });
 
             document.getElementById('btn-enable-motion').onclick = () => requestIOSMotionPermission(false);
         }
@@ -1760,10 +1833,10 @@
                 if (navigator.vibrate) navigator.vibrate([120, 60, 200]);
             }
 
-            // Троттлинг отправки в MQTT (раз в 140 мс или сразу при финише)
-            if (finishedAt || now - lastSyncWrite > 140) {
+            // Отправляем с retain: false, чтобы брокер мгновенно доставлял все обновления
+            if (finishedAt || now - lastSyncWrite > 120) {
                 lastSyncWrite = now;
-                mqttPublish(`${TOPIC_BASE}/players/${myPlayerId}`, updated, true);
+                mqttPublish(`${TOPIC_BASE}/players/${myPlayerId}`, updated, false);
             }
         }
 
@@ -1799,8 +1872,8 @@
                 statusEl.className = 'text-xs font-bold text-amber-300';
                 shakeBtn.classList.remove('shake-btn-active');
             } else {
-                statusEl.textContent = 'Ожидание команды оператора...';
-                statusEl.className = 'text-xs font-semibold text-slate-300';
+                statusEl.textContent = '⏳ Ждём кнопку СТАРТ на пульте оператора...';
+                statusEl.className = 'text-xs font-semibold text-amber-300';
                 shakeBtn.classList.remove('shake-btn-active');
             }
         }
