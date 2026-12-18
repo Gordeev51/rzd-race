@@ -1,0 +1,1919 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Новогодний Экспресс РЖД — Гонка саней Деда Мороза</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MQTT.js (работает в РФ без VPN через WSS-брокеры EMQX / HiveMQ) -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Google Fonts: Inter & Montserrat -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Montserrat:wght@700;800;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --rzd-red: #E21A1A;
+            --rzd-red-dark: #B01010;
+            --rzd-navy: #0B132B;
+            --rzd-navy-light: #1C2541;
+            --rzd-gold: #FFD700;
+            --rzd-snow: #F8FAFC;
+            --font-scale: 1;
+        }
+
+        /* Темы оформления */
+        body.theme-rzd {
+            --bg-primary: #0B132B;
+            --bg-secondary: #152244;
+            --accent-main: #E21A1A;
+            --accent-gold: #FFD700;
+            --track-bg: rgba(15, 23, 42, 0.72);
+            --track-border: rgba(255, 215, 0, 0.25);
+        }
+        body.theme-gold {
+            --bg-primary: #1A120B;
+            --bg-secondary: #2D1E12;
+            --accent-main: #D97706;
+            --accent-gold: #FDE047;
+            --track-bg: rgba(45, 30, 18, 0.75);
+            --track-border: rgba(253, 224, 71, 0.35);
+        }
+        body.theme-ice {
+            --bg-primary: #082F49;
+            --bg-secondary: #0C4A6E;
+            --accent-main: #0284C7;
+            --accent-gold: #7DD3FC;
+            --track-bg: rgba(12, 74, 110, 0.65);
+            --track-border: rgba(125, 211, 252, 0.35);
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            background: radial-gradient(circle at top center, var(--bg-secondary) 0%, var(--bg-primary) 100%);
+            color: var(--rzd-snow);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        .font-display {
+            font-family: 'Montserrat', sans-serif;
+        }
+
+        /* Фоновый снег и конфетти */
+        #snow-canvas, #confetti-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        #snow-canvas { z-index: 5; }
+        #confetti-canvas { z-index: 60; }
+
+        /* Новогодняя гирлянда сверху */
+        .garland-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 28px;
+            z-index: 40;
+            pointer-events: none;
+            display: flex;
+            justify-content: space-around;
+            align-items: flex-start;
+            overflow: hidden;
+        }
+        .garland-wire {
+            position: absolute;
+            top: -8px;
+            left: 0;
+            width: 100%;
+            height: 18px;
+            border-bottom: 2px solid rgba(255, 255, 255, 0.25);
+            border-radius: 50%;
+        }
+        .bulb {
+            width: 10px;
+            height: 14px;
+            border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+            margin-top: 6px;
+            position: relative;
+            animation: twinkle 1.8s infinite alternate ease-in-out;
+        }
+        .bulb::before {
+            content: '';
+            position: absolute;
+            top: -4px;
+            left: 2px;
+            width: 6px;
+            height: 4px;
+            background: #334155;
+            border-radius: 2px;
+        }
+        .bulb:nth-child(4n+1) { background: #E21A1A; box-shadow: 0 0 12px #E21A1A; animation-delay: 0s; }
+        .bulb:nth-child(4n+2) { background: #FFD700; box-shadow: 0 0 12px #FFD700; animation-delay: 0.4s; }
+        .bulb:nth-child(4n+3) { background: #38BDF8; box-shadow: 0 0 12px #38BDF8; animation-delay: 0.8s; }
+        .bulb:nth-child(4n+4) { background: #4ADE80; box-shadow: 0 0 12px #4ADE80; animation-delay: 1.2s; }
+
+        @keyframes twinkle {
+            0% { opacity: 0.45; transform: scale(0.92); }
+            100% { opacity: 1; transform: scale(1.1); }
+        }
+
+        /* Заснеженная железная дорога (дорожка гонки) */
+        .railway-lane {
+            position: relative;
+            background: var(--track-bg);
+            border: 1px solid var(--track-border);
+            border-radius: 14px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.45);
+        }
+
+        /* Шпалы и рельсы */
+        .railway-tracks {
+            position: absolute;
+            left: 0;
+            right: 44px;
+            top: 50%;
+            transform: translateY(-50%);
+            height: 22px;
+            background-image: repeating-linear-gradient(
+                90deg,
+                rgba(148, 163, 184, 0.35) 0px,
+                rgba(148, 163, 184, 0.35) 5px,
+                transparent 5px,
+                transparent 20px
+            );
+            pointer-events: none;
+        }
+        .railway-tracks::before,
+        .railway-tracks::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, rgba(226, 232, 240, 0.5), rgba(255, 255, 255, 0.85), rgba(226, 232, 240, 0.5));
+            box-shadow: 0 0 6px rgba(255, 255, 255, 0.35);
+        }
+        .railway-tracks::before { top: 2px; }
+        .railway-tracks::after { bottom: 2px; }
+
+        /* След из искр за транспортом */
+        .progress-trail {
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            opacity: 0.28;
+            transition: width 0.14s linear;
+            pointer-events: none;
+        }
+
+        /* Контейнер транспорта */
+        .vehicle-wrapper {
+            position: absolute;
+            top: 50%;
+            transform: translate(-10%, -50%);
+            transition: left 0.14s linear;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+        }
+
+        /* Финишная арка */
+        .finish-arch {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            right: 26px;
+            width: 34px;
+            background: repeating-linear-gradient(
+                45deg,
+                #E21A1A,
+                #E21A1A 10px,
+                #FFFFFF 10px,
+                #FFFFFF 20px
+            );
+            border-left: 3px solid #FFD700;
+            border-right: 3px solid #FFD700;
+            box-shadow: 0 0 20px rgba(226, 26, 26, 0.65);
+            z-index: 15;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+        .finish-arch-text {
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            font-family: 'Montserrat', sans-serif;
+            font-weight: 900;
+            font-size: 13px;
+            letter-spacing: 3px;
+            color: #FFD700;
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 8px #000;
+            background: rgba(11, 19, 43, 0.85);
+            padding: 10px 3px;
+            border-radius: 6px;
+            border: 1px solid #FFD700;
+        }
+
+        /* Стеклянные панели */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+
+        /* Кнопки РЖД */
+        .btn-rzd {
+            background: linear-gradient(135deg, #E21A1A 0%, #B91C1C 100%);
+            box-shadow: 0 4px 15px rgba(226, 26, 26, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+            transition: all 0.18s ease;
+        }
+        .btn-rzd:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(226, 26, 26, 0.65);
+        }
+        .btn-rzd:active {
+            transform: translateY(1px) scale(0.98);
+        }
+
+        .btn-gold {
+            background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+            box-shadow: 0 4px 15px rgba(245, 158, 11, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+            transition: all 0.18s ease;
+        }
+        .btn-gold:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(245, 158, 11, 0.55);
+        }
+
+        /* Анимация тряски для кнопки смартфона */
+        @keyframes pulse-shake {
+            0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(226, 26, 26, 0.7); }
+            50% { transform: scale(1.03); box-shadow: 0 0 0 18px rgba(226, 26, 26, 0); }
+        }
+        .shake-btn-active {
+            animation: pulse-shake 1.4s infinite;
+        }
+
+        /* Анимация обратного отсчёта */
+        @keyframes countdownPop {
+            0% { transform: scale(0.4); opacity: 0; }
+            50% { transform: scale(1.15); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .countdown-pop {
+            animation: countdownPop 0.55s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        /* Кастомный скроллбар */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 215, 0, 0.4); border-radius: 3px; }
+    </style>
+</head>
+<body class="theme-rzd relative z-10">
+
+    <!-- Снег и конфетти -->
+    <canvas id="snow-canvas"></canvas>
+    <canvas id="confetti-canvas"></canvas>
+
+    <!-- Мерцающая гирлянда -->
+    <div class="garland-bar" id="garland-bar">
+        <div class="garland-wire"></div>
+    </div>
+
+    <!-- Всплывающие уведомления (вместо alert) -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Модальное окно подтверждения (вместо confirm) -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+        <div class="glass-panel rounded-2xl p-6 max-w-sm w-full border border-red-500/40 shadow-2xl">
+            <h3 id="confirm-title" class="text-lg font-bold text-white mb-2">Подтверждение</h3>
+            <p id="confirm-message" class="text-slate-300 text-sm mb-6">Вы уверены?</p>
+            <div class="flex justify-end gap-3">
+                <button id="confirm-cancel" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Отмена</button>
+                <button id="confirm-ok" class="px-4 py-2 rounded-xl btn-rzd text-white text-sm font-semibold">Подтвердить</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         РЕЖИМ 1: ПУЛЬТ ОПЕРАТОРА (HOST / CONTROL PANEL)
+         ===================================================================== -->
+    <div id="view-host" class="hidden min-h-screen pt-8 pb-10 px-3 sm:px-6 max-w-[1600px] mx-auto relative z-20">
+        <!-- Предупреждение, если открыто локально или в песочнице -->
+        <div id="local-warning-banner" class="hidden mb-4 rounded-2xl bg-amber-500/20 border border-amber-400/50 px-4 py-3 text-amber-200 text-xs sm:text-sm flex items-start gap-3">
+            <span class="text-lg leading-none">⚠️</span>
+            <div>
+                <strong>Файл открыт локально или в предпросмотре.</strong> Чтобы гости могли подключаться со смартфонов по QR-коду, загрузите этот <code>index.html</code> в ваш репозиторий <strong>GitHub Pages</strong> (<code>https://gordeev51.github.io/RZD-Race/</code>) и откройте игру по этой HTTPS-ссылке.
+            </div>
+        </div>
+
+        <!-- Верхняя шапка пульта -->
+        <header class="glass-panel rounded-2xl p-4 mb-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-[#E21A1A]">
+            <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-xl bg-[#E21A1A] flex items-center justify-center font-display font-black text-white text-lg tracking-tighter shadow-lg border border-yellow-400/50">
+                    РЖД
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h1 class="font-display font-black text-lg sm:text-xl text-white tracking-wide">ПУЛЬТ ОПЕРАТОРА</h1>
+                        <span id="host-sync-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                            🟡 Связь с сервером: Подключение...
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-300">Комната: <strong id="host-room-code" class="text-yellow-400 font-mono text-sm">----</strong> • Новогодний Экспресс 2027</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button id="btn-open-screen" class="btn-gold text-slate-950 font-bold px-4 py-2.5 rounded-xl text-sm flex items-center gap-2">
+                    <span>🖥️</span> Открыть второй экран (для зала)
+                </button>
+                <button id="btn-open-player-tab" class="bg-slate-700/90 hover:bg-slate-600 text-white font-semibold px-3.5 py-2.5 rounded-xl text-sm flex items-center gap-2 border border-white/10">
+                    <span>📱</span> Тест игрока
+                </button>
+                <button id="btn-new-room" class="bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold px-3 py-2.5 rounded-xl text-sm border border-white/10" title="Создать новую комнату">
+                    🔄 Новая комната
+                </button>
+            </div>
+        </header>
+
+        <!-- Основная сетка пульта -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+            <!-- Левая колонка: Управление гонкой + QR + Тест-режим -->
+            <div class="lg:col-span-4 flex flex-col gap-5">
+                <!-- Управление гонкой -->
+                <div class="glass-panel rounded-2xl p-5">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="font-display font-bold text-base text-yellow-400 uppercase tracking-wider">🏁 Управление гонкой</h2>
+                        <span id="host-status-pill" class="px-3 py-1 rounded-full text-xs font-bold bg-slate-700 text-slate-200">ОЖИДАНИЕ</span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3 mb-4">
+                        <button id="btn-start-race" class="btn-rzd text-white font-extrabold py-3.5 rounded-xl text-base flex items-center justify-center gap-2 col-span-2">
+                            <span>🚀</span> СТАРТ (3-2-1)
+                        </button>
+                        <button id="btn-pause-race" class="bg-amber-600/90 hover:bg-amber-500 text-white font-bold py-2.5 rounded-xl text-sm">
+                            ⏸ Пауза
+                        </button>
+                        <button id="btn-reset-race" class="bg-sky-600/90 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl text-sm">
+                            🔁 Новый заезд
+                        </button>
+                        <button id="btn-clear-players" class="col-span-2 bg-slate-800 hover:bg-red-900/70 text-red-300 border border-red-500/30 font-semibold py-2 rounded-xl text-xs transition">
+                            🗑️ Очистить всех игроков
+                        </button>
+                    </div>
+
+                    <!-- Ползунок длительности / чувствительности -->
+                    <div class="bg-slate-900/70 rounded-xl p-3.5 border border-white/10">
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="slider-step" class="text-xs font-bold text-slate-200">Длительность / Замедление</label>
+                            <span id="step-label-badge" class="text-xs font-bold text-yellow-400">Стандарт (~1 мин)</span>
+                        </div>
+                        <input id="slider-step" type="range" min="0.25" max="2.5" step="0.05" value="1.0" class="w-full accent-[#E21A1A] cursor-pointer">
+                        <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+                            <span>Ультра (~3м)</span>
+                            <span>Марафон (~2м)</span>
+                            <span>Стандарт</span>
+                            <span>Спринт (~30с)</span>
+                        </div>
+                        <div class="mt-2 text-xs text-slate-300 flex justify-between">
+                            <span>Прогресс за 1 тряску:</span>
+                            <strong id="step-value-text" class="text-white font-mono">1.00%</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- QR-код для подключения -->
+                <div class="glass-panel rounded-2xl p-5 flex flex-col items-center text-center">
+                    <h2 class="font-display font-bold text-sm text-yellow-400 uppercase tracking-wider mb-3">📱 Подключение участников</h2>
+                    <div class="bg-white p-3 rounded-2xl shadow-xl mb-3 flex items-center justify-center min-w-[192px] min-h-[192px]">
+                        <div id="host-qrcode"></div>
+                    </div>
+                    <p class="text-xs text-slate-300 mb-2">Гости наводят камеру и сразу попадают в комнату</p>
+                    <div class="w-full flex items-center gap-2">
+                        <input id="host-join-url" type="text" readonly class="w-full bg-slate-900/90 border border-white/15 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono">
+                        <button id="btn-copy-url" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap">Копировать</button>
+                    </div>
+                </div>
+
+                <!-- Тест-режим для ведущего -->
+                <div class="glass-panel rounded-2xl p-5 border border-emerald-500/25">
+                    <h2 class="font-display font-bold text-sm text-emerald-400 uppercase tracking-wider mb-3">🧪 Тест-режим для ведущего</h2>
+                    <div class="flex flex-col gap-3">
+                        <button id="btn-add-bots" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-sm shadow-lg">
+                            🤖 + Добавить 6 ботов
+                        </button>
+                        <label class="flex items-center justify-between bg-slate-900/60 px-3.5 py-2.5 rounded-xl cursor-pointer border border-white/10">
+                            <span class="text-sm font-semibold text-slate-200">Авто-тряска ботов в гонке</span>
+                            <input id="toggle-bot-shake" type="checkbox" checked class="w-5 h-5 accent-emerald-500 cursor-pointer">
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Центральная и правая колонка: Форматирование стиля + Список участников -->
+            <div class="lg:col-span-8 flex flex-col gap-5">
+                <!-- Панель форматирования стиля -->
+                <div class="glass-panel rounded-2xl p-5">
+                    <h2 class="font-display font-bold text-base text-yellow-400 uppercase tracking-wider mb-4">🎨 Панель форматирования стиля</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Заголовок экрана зала</label>
+                            <input id="input-title" type="text" value="НОВОГОДНИЙ ЭКСПРЕСС РЖД" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-yellow-400">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Подзаголовок</label>
+                            <input id="input-subtitle" type="text" value="Гонка саней Деда Мороза" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-yellow-400">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Тема оформления</label>
+                            <select id="select-theme" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-yellow-400">
+                                <option value="rzd">Классика РЖД (Красный / Ночной синий)</option>
+                                <option value="gold">Золотой Экспресс (Золото / Шоколад)</option>
+                                <option value="ice">Полярный Лёд (Северное сияние)</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Транспорт участников</label>
+                            <select id="select-vehicle" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-yellow-400">
+                                <option value="sleigh">🎅 Сани Деда Мороза</option>
+                                <option value="train">🚂 Локомотив РЖД</option>
+                                <option value="car">🏎️ Спорткар</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <div class="flex justify-between text-xs font-semibold text-slate-300 mb-1">
+                                <span>Масштаб шрифта на экране</span>
+                                <span id="font-scale-val" class="text-yellow-400">100%</span>
+                            </div>
+                            <input id="slider-font" type="range" min="0.8" max="1.35" step="0.05" value="1" class="w-full accent-yellow-400 cursor-pointer">
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-3 pt-1">
+                            <label class="flex items-center gap-2 bg-slate-900/60 px-3 py-2 rounded-xl cursor-pointer border border-white/10 text-xs font-semibold">
+                                <input id="toggle-snow" type="checkbox" checked class="accent-sky-400 w-4 h-4"> ❄️ Снегопад
+                            </label>
+                            <label class="flex items-center gap-2 bg-slate-900/60 px-3 py-2 rounded-xl cursor-pointer border border-white/10 text-xs font-semibold">
+                                <input id="toggle-sound" type="checkbox" checked class="accent-yellow-400 w-4 h-4"> 🔊 Звуки
+                            </label>
+                            <label class="flex items-center gap-2 bg-slate-900/60 px-3 py-2 rounded-xl cursor-pointer border border-white/10 text-xs font-semibold">
+                                <input id="toggle-screen-qr" type="checkbox" checked class="accent-[#E21A1A] w-4 h-4"> 📱 QR на экране зала
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Список участников с живым прогрессом -->
+                <div class="glass-panel rounded-2xl p-5 flex-1 flex flex-col">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="font-display font-bold text-base text-yellow-400 uppercase tracking-wider">
+                            👥 Участники (<span id="host-player-count">0</span>)
+                        </h2>
+                        <span class="text-xs text-slate-400">Живой прогресс в реальном времени</span>
+                    </div>
+
+                    <div id="host-players-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[460px] overflow-y-auto pr-1">
+                        <!-- Карточки участников -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         РЕЖИМ 2: ВТОРОЙ ЭКРАН / ЭКРАН ЗАЛА (?mode=screen&room=КОД)
+         ===================================================================== -->
+    <div id="view-screen" class="hidden h-screen w-screen overflow-hidden flex flex-col pt-7 pb-4 px-4 sm:px-8 relative z-20">
+        <!-- Шапка экрана зала -->
+        <header class="flex items-center justify-between gap-4 mb-3 shrink-0">
+            <div class="flex items-center gap-4">
+                <div class="w-14 h-14 rounded-2xl bg-[#E21A1A] flex items-center justify-center font-display font-black text-white text-xl shadow-lg border-2 border-yellow-400">
+                    РЖД
+                </div>
+                <div>
+                    <h1 id="screen-title" class="font-display font-black text-2xl sm:text-4xl text-white tracking-wide drop-shadow-md" style="font-size: calc(2rem * var(--font-scale));">
+                        НОВОГОДНИЙ ЭКСПРЕСС РЖД
+                    </h1>
+                    <p id="screen-subtitle" class="text-yellow-300 font-semibold text-sm sm:text-lg tracking-wide" style="font-size: calc(1.1rem * var(--font-scale));">
+                        Гонка саней Деда Мороза
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-4">
+                <div class="glass-panel rounded-2xl px-4 py-2 text-center border border-yellow-400/30">
+                    <div class="text-[11px] uppercase tracking-wider text-slate-300 font-bold">Участников</div>
+                    <div id="screen-player-count" class="font-display font-black text-2xl text-yellow-400 leading-tight">0</div>
+                </div>
+                <button id="btn-fullscreen" class="glass-panel hover:bg-white/10 p-3 rounded-xl text-slate-200 text-sm" title="Полный экран (F11)">
+                    ⛶
+                </button>
+            </div>
+        </header>
+
+        <!-- Основная зона: Трасса + (опционально) боковой QR -->
+        <div class="flex-1 flex gap-5 min-h-0 relative">
+            <!-- Гоночная трасса -->
+            <div class="flex-1 glass-panel rounded-3xl p-4 sm:p-5 relative flex flex-col min-h-0 border border-white/15 overflow-hidden">
+                <!-- Финишная арка -->
+                <div class="finish-arch">
+                    <div class="finish-arch-text">ФИНИШ • РЖД 2027</div>
+                </div>
+
+                <!-- Контейнер дорожек (автомасштабирование для 6-12+ игроков) -->
+                <div id="screen-lanes-container" class="flex-1 flex flex-col justify-center gap-2 min-h-0 pr-12">
+                    <!-- Дорожки рендерятся динамически -->
+                </div>
+
+                <!-- Сообщение, если нет игроков -->
+                <div id="screen-empty-state" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
+                    <div class="text-6xl mb-4">🎅🚂❄️</div>
+                    <h2 class="font-display font-black text-2xl sm:text-3xl text-white mb-2">Ожидаем участников на старте!</h2>
+                    <p class="text-slate-300 text-base sm:text-lg max-w-md">Сканируйте QR-код смартфоном, вводите имя и готовьтесь трясти телефон!</p>
+                </div>
+            </div>
+
+            <!-- Боковая панель с крупным QR-кодом (управляется из пульта или клавишей Q) -->
+            <aside id="screen-qr-panel" class="w-64 sm:w-72 glass-panel rounded-3xl p-5 flex flex-col items-center justify-center text-center shrink-0 border border-yellow-400/30">
+                <div class="text-xs font-bold uppercase tracking-widest text-yellow-400 mb-2">Присоединяйся!</div>
+                <div class="bg-white p-3.5 rounded-2xl shadow-2xl mb-4 flex items-center justify-center min-w-[224px] min-h-[224px]">
+                    <div id="screen-qrcode"></div>
+                </div>
+                <div class="text-sm font-bold text-white mb-1">Комната: <span id="screen-room-code" class="text-yellow-400 font-mono">----</span></div>
+                <p class="text-xs text-slate-300">Наведите камеру смартфона, чтобы выйти на старт</p>
+            </aside>
+        </div>
+
+        <!-- Оверлей обратного отсчёта 3-2-1 -->
+        <div id="screen-countdown-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm">
+            <div class="text-center">
+                <div id="screen-countdown-num" class="font-display font-black text-[160px] sm:text-[220px] leading-none text-yellow-400 drop-shadow-[0_0_40px_rgba(255,215,0,0.8)] countdown-pop">
+                    3
+                </div>
+                <div class="font-display font-bold text-2xl sm:text-3xl text-white tracking-widest uppercase mt-2">
+                    Приготовьте смартфоны!
+                </div>
+            </div>
+        </div>
+
+        <!-- Оверлей финишного подиума -->
+        <div id="screen-podium-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+            <div class="glass-panel rounded-3xl p-6 sm:p-8 max-w-3xl w-full border-2 border-yellow-400/60 shadow-2xl text-center">
+                <div class="text-4xl mb-1">🏆🎄✨</div>
+                <h2 class="font-display font-black text-3xl sm:text-4xl text-yellow-400 mb-1">ФИНИШ • РЖД 2027!</h2>
+                <p class="text-slate-300 text-sm sm:text-base mb-6">Победители Новогоднего Экспресса</p>
+
+                <!-- Топ-3 Подиум -->
+                <div id="podium-top3" class="grid grid-cols-3 gap-3 sm:gap-5 items-end mb-6">
+                    <!-- Заполняется JS -->
+                </div>
+
+                <!-- Полный рейтинг -->
+                <div id="podium-full-list" class="max-h-48 overflow-y-auto bg-slate-900/70 rounded-2xl p-3 text-left border border-white/10">
+                    <!-- Заполняется JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         РЕЖИМ 3: ЭКРАН УЧАСТНИКА НА СМАРТФОНЕ (?mode=player&room=КОД)
+         ===================================================================== -->
+    <div id="view-player" class="hidden min-h-screen pt-10 pb-8 px-4 flex flex-col items-center justify-center relative z-20">
+        <!-- Карточка регистрации -->
+        <div id="player-join-card" class="glass-panel rounded-3xl p-6 max-w-md w-full border border-white/15 shadow-2xl text-center">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-[#E21A1A] flex items-center justify-center font-display font-black text-white text-2xl shadow-lg border-2 border-yellow-400">
+                РЖД
+            </div>
+            <h1 class="font-display font-black text-2xl text-white mb-1">НОВОГОДНИЙ ЭКСПРЕСС</h1>
+            <p class="text-yellow-300 text-sm font-semibold mb-3">Гонка саней Деда Мороза</p>
+            <div class="mb-5">
+                <span id="player-join-sync-badge" class="inline-block text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                    🟡 Связь с сервером: Подключение...
+                </span>
+            </div>
+
+            <div class="text-left mb-4">
+                <label for="player-name-input" class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">Ваше имя / Команда</label>
+                <input id="player-name-input" type="text" maxlength="18" placeholder="Например: Алексей" class="w-full bg-slate-900/90 border-2 border-white/20 focus:border-yellow-400 rounded-2xl px-4 py-3.5 text-lg font-bold text-white focus:outline-none">
+            </div>
+
+            <button id="btn-player-join" class="w-full btn-rzd text-white font-display font-black text-lg py-4 rounded-2xl shadow-xl">
+                🎅 ПОЕХАЛИ! (Войти в гонку)
+            </button>
+            <p class="text-xs text-slate-400 mt-4">Комната: <span id="player-room-code" class="text-yellow-400 font-mono font-bold">----</span></p>
+        </div>
+
+        <!-- Игровой экран участника -->
+        <div id="player-game-card" class="hidden max-w-md w-full flex flex-col gap-4">
+            <!-- Статус игрока -->
+            <div class="glass-panel rounded-2xl p-4 flex items-center justify-between border-l-4" id="player-header-bar">
+                <div class="text-left">
+                    <div id="player-display-name" class="font-display font-extrabold text-lg text-white">Игрок</div>
+                    <div id="player-status-text" class="text-xs font-semibold text-yellow-300">Ожидание старта...</div>
+                    <div id="player-sync-badge" class="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                        🟡 Подключение...
+                    </div>
+                </div>
+                <div class="text-right">
+                    <div class="text-[11px] text-slate-400 uppercase font-bold">Прогресс</div>
+                    <div id="player-progress-pct" class="font-display font-black text-2xl text-white">0%</div>
+                </div>
+            </div>
+
+            <!-- Прогресс-бар -->
+            <div class="glass-panel rounded-2xl p-4">
+                <div class="w-full h-5 bg-slate-900 rounded-full overflow-hidden border border-white/15 mb-2">
+                    <div id="player-progress-bar" class="h-full bg-gradient-to-r from-[#E21A1A] via-amber-500 to-yellow-400 transition-all duration-150" style="width: 0%"></div>
+                </div>
+                <div class="flex justify-between text-xs text-slate-300">
+                    <span>Место: <strong id="player-rank-text" class="text-yellow-400">—</strong></span>
+                    <span id="sensor-status-text" class="text-emerald-400">Датчик: готов</span>
+                </div>
+            </div>
+
+            <!-- Индикатор тряски и резервная кнопка -->
+            <div class="glass-panel rounded-3xl p-5 flex flex-col items-center text-center">
+                <!-- Индикатор активности -->
+                <div class="w-full flex items-center gap-2 mb-4">
+                    <span class="text-xs text-slate-400 font-semibold">Активность:</span>
+                    <div class="flex-1 h-2.5 bg-slate-900 rounded-full overflow-hidden">
+                        <div id="shake-meter-bar" class="h-full bg-emerald-400 transition-all duration-75" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <button id="btn-player-shake" class="w-full aspect-square max-w-[240px] rounded-full btn-rzd border-4 border-yellow-400/80 flex flex-col items-center justify-center p-6 select-none active:scale-95 transition-transform">
+                    <span class="text-5xl mb-2">📱⚡</span>
+                    <span class="font-display font-black text-lg text-white leading-tight">ТРЯСИ ТЕЛЕФОН<br>ИЛИ ЖМИ!</span>
+                </button>
+
+                <button id="btn-enable-motion" class="hidden mt-4 bg-slate-800 hover:bg-slate-700 text-yellow-300 border border-yellow-400/40 px-4 py-2 rounded-xl text-xs font-bold">
+                    🔓 Разрешить датчик тряски (iOS)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         ЛОГИКА ПРИЛОЖЕНИЯ (MQTT over WSS + BROADCASTCHANNEL + WEB AUDIO + SVG)
+         ===================================================================== -->
+    <script>
+        // =====================================================================
+        // 1. КОНСТАНТЫ И УТИЛИТЫ
+        // =====================================================================
+        const PLAYER_COLORS = [
+            '#E21A1A', '#FFD700', '#38BDF8', '#4ADE80', '#F472B6', '#A78BFA',
+            '#FB923C', '#2DD4BF', '#FACC15', '#F87171', '#60A5FA', '#C084FC'
+        ];
+
+        const BOT_NAMES = [
+            'Дед Мороз', 'Снегурочка', 'Сапсан-2027', 'Ласточка', 'Полярный Волк', 'Снеговик РЖД',
+            'Северный Олень', 'Морозко', 'Восточный Экспресс', 'Зимняя Сказка', 'Иней', 'Метель'
+        ];
+
+        const params = new URLSearchParams(window.location.search);
+        const MODE = params.get('mode') || 'host'; // 'host' | 'screen' | 'player'
+        let ROOM_ID = params.get('room');
+        if (!ROOM_ID) {
+            ROOM_ID = String(Math.floor(1000 + Math.random() * 9000));
+            const newUrl = `${window.location.pathname}?mode=${MODE}&room=${ROOM_ID}`;
+            try { window.history.replaceState({}, '', newUrl); } catch (e) {}
+        }
+
+        // Брокеры MQTT over WSS (работают в РФ без VPN)
+        const MQTT_BROKERS = [
+            { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
+            { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
+        ];
+        let currentBrokerIndex = 0;
+
+        const TOPIC_BASE = `rzd_ny2027_express/${ROOM_ID}`;
+        const TOPIC_STATE = `${TOPIC_BASE}/state`;
+        const TOPIC_PLAYERS = `${TOPIC_BASE}/players/+`;
+        const TOPIC_CMD = `${TOPIC_BASE}/cmd`;
+        const TOPIC_CLEAR = `${TOPIC_BASE}/clear`;
+
+        // Формирование корректного URL для подключения участников
+        function getJoinUrl() {
+            const cleanBase = `${window.location.origin}${window.location.pathname}`;
+            return `${cleanBase}?mode=player&room=${ROOM_ID}`;
+        }
+
+        // Отрисовка QR-кода (QRCode.js + автоматический резерв через API-картинку)
+        function renderQRCode(containerEl, text, size) {
+            containerEl.innerHTML = '';
+            try {
+                if (typeof QRCode !== 'undefined') {
+                    new QRCode(containerEl, {
+                        text: text,
+                        width: size,
+                        height: size,
+                        colorDark: '#0B132B',
+                        colorLight: '#FFFFFF',
+                        correctLevel: QRCode.CorrectLevel.M
+                    });
+                    return;
+                }
+            } catch (e) {}
+            const img = document.createElement('img');
+            img.src = `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(text)}`;
+            img.alt = 'QR-код для входа';
+            img.width = size;
+            img.height = size;
+            img.className = 'rounded-lg';
+            containerEl.appendChild(img);
+        }
+
+        // Уведомления (Toast) вместо alert()
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800/95 border-sky-400/50 text-white',
+                success: 'bg-emerald-900/95 border-emerald-400/60 text-emerald-100',
+                error: 'bg-red-900/95 border-red-400/60 text-red-100'
+            };
+            el.className = `px-4 py-3 rounded-xl border shadow-xl text-sm font-semibold transition-all duration-300 ${colors[type] || colors.info}`;
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(10px)';
+                setTimeout(() => el.remove(), 300);
+            }, 3000);
+        }
+
+        // Модальное окно подтверждения вместо confirm()
+        function showConfirm(title, message) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('confirm-modal');
+                document.getElementById('confirm-title').textContent = title;
+                document.getElementById('confirm-message').textContent = message;
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+
+                const cleanup = (res) => {
+                    modal.classList.add('hidden');
+                    modal.classList.remove('flex');
+                    resolve(res);
+                };
+                document.getElementById('confirm-ok').onclick = () => cleanup(true);
+                document.getElementById('confirm-cancel').onclick = () => cleanup(false);
+            });
+        }
+
+        // =====================================================================
+        // 2. WEB AUDIO API (ЗВУКОВЫЕ ЭФФЕКТЫ БЕЗ ВНЕШНИХ ФАЙЛОВ)
+        // =====================================================================
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+            playBeep(freq = 520, duration = 0.18, type = 'sine', gainVal = 0.18) {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(gainVal, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            }
+            playCountdown(num) {
+                if (num > 0) this.playBeep(440 + (3 - num) * 110, 0.22, 'triangle', 0.22);
+            }
+            playTrainHorn() {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+                [277.18, 349.23, 415.30].forEach(freq => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.85);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + 0.85);
+                });
+            }
+            playJingleBell() {
+                if (!this.enabled) return;
+                this.playBeep(1567.98, 0.12, 'sine', 0.08);
+                setTimeout(() => this.playBeep(2093.00, 0.14, 'sine', 0.06), 60);
+            }
+            playFanfare() {
+                if (!this.enabled) return;
+                const notes = [523.25, 659.25, 783.99, 1046.50, 783.99, 1046.50];
+                const delays = [0, 120, 240, 380, 560, 700];
+                notes.forEach((n, i) => {
+                    setTimeout(() => this.playBeep(n, i === 5 ? 0.6 : 0.18, 'triangle', 0.2), delays[i]);
+                });
+            }
+        }
+        const sound = new SoundEngine();
+
+        // =====================================================================
+        // 3. SVG-ТРАНСПОРТ (САНИ ДЕДА МОРОЗА, ЛОКОМОТИВ РЖД, СПОРТКАР)
+        // =====================================================================
+        function getVehicleSVG(type, color, size = 56) {
+            if (type === 'train') {
+                return `
+                <svg width="${size * 1.5}" height="${size}" viewBox="0 0 120 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M10 48 H108 L116 38 L104 20 H16 C12 20 10 23 10 26 V48 Z" fill="${color}" stroke="#FFFFFF" stroke-width="2"/>
+                    <path d="M10 35 H112" stroke="#FFD700" stroke-width="4"/>
+                    <path d="M84 23 H100 L107 33 H84 V23 Z" fill="#E0F2FE"/>
+                    <rect x="20" y="24" width="16" height="9" rx="2" fill="#E0F2FE"/>
+                    <rect x="42" y="24" width="16" height="9" rx="2" fill="#E0F2FE"/>
+                    <rect x="64" y="24" width="14" height="9" rx="2" fill="#E0F2FE"/>
+                    <circle cx="28" cy="52" r="6" fill="#1E293B" stroke="#CBD5E1" stroke-width="2"/>
+                    <circle cx="52" cy="52" r="6" fill="#1E293B" stroke="#CBD5E1" stroke-width="2"/>
+                    <circle cx="88" cy="52" r="6" fill="#1E293B" stroke="#CBD5E1" stroke-width="2"/>
+                    <circle cx="112" cy="40" r="3" fill="#FEF08A"/>
+                </svg>`;
+            }
+            if (type === 'car') {
+                return `
+                <svg width="${size * 1.45}" height="${size}" viewBox="0 0 116 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 42 L20 26 L44 18 H74 L96 28 L110 34 V44 H12 V42 Z" fill="${color}" stroke="#FFFFFF" stroke-width="2"/>
+                    <path d="M44 21 H70 L84 29 H36 L44 21 Z" fill="#BAE6FD"/>
+                    <path d="M16 36 H106" stroke="#FFD700" stroke-width="3"/>
+                    <circle cx="32" cy="46" r="8" fill="#0F172A" stroke="#E2E8F0" stroke-width="2.5"/>
+                    <circle cx="86" cy="46" r="8" fill="#0F172A" stroke="#E2E8F0" stroke-width="2.5"/>
+                    <circle cx="107" cy="37" r="3" fill="#FEF08A"/>
+                </svg>`;
+            }
+            // По умолчанию: Детализированные сани Деда Мороза с мешком подарков и искрами
+            return `
+            <svg width="${size * 1.55}" height="${size}" viewBox="0 0 130 68" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="8" cy="44" r="3" fill="#FFD700" opacity="0.9"/>
+                <circle cx="16" cy="32" r="2.2" fill="#FEF08A" opacity="0.8"/>
+                <circle cx="4" cy="36" r="1.8" fill="#FFFFFF" opacity="0.7"/>
+                <path d="M18 58 H108 C118 58 122 50 116 44" stroke="#FFD700" stroke-width="4" stroke-linecap="round"/>
+                <path d="M36 58 V48 M84 58 V48" stroke="#FFD700" stroke-width="3"/>
+                <ellipse cx="44" cy="30" rx="15" ry="13" fill="#16A34A" stroke="#FFD700" stroke-width="1.5"/>
+                <rect x="46" y="16" width="11" height="11" rx="2" fill="#38BDF8" stroke="#FFFFFF" stroke-width="1.2"/>
+                <rect x="33" y="18" width="9" height="9" rx="2" fill="#FACC15" stroke="#E21A1A" stroke-width="1.2"/>
+                <circle cx="76" cy="24" r="8" fill="#FDE68A"/>
+                <path d="M68 22 C70 12 82 12 84 22 Z" fill="#E21A1A"/>
+                <circle cx="71" cy="14" r="3" fill="#FFFFFF"/>
+                <path d="M72 28 C74 36 82 36 83 28 Z" fill="#FFFFFF"/>
+                <path d="M24 30 C24 44 36 50 56 50 H96 C106 50 112 42 108 32 C100 36 90 36 84 36 H46 C36 36 28 34 24 30 Z" fill="${color}" stroke="#FFD700" stroke-width="2.2"/>
+                <path d="M34 42 H98" stroke="#FFFFFF" stroke-width="2" stroke-dasharray="6 4"/>
+            </svg>`;
+        }
+
+        // =====================================================================
+        // 4. СОСТОЯНИЕ И СИНХРОНИЗАЦИЯ (MQTT over WSS + BROADCASTCHANNEL)
+        // =====================================================================
+        const DEFAULT_ROOM_STATE = {
+            status: 'waiting', // waiting | countdown | racing | paused | finished
+            countdown: 3,
+            stepPercent: 1.0,
+            title: 'НОВОГОДНИЙ ЭКСПРЕСС РЖД',
+            subtitle: 'Гонка саней Деда Мороза',
+            theme: 'rzd',
+            vehicle: 'sleigh',
+            fontScale: 1.0,
+            snowEnabled: true,
+            soundEnabled: true,
+            showQrOnScreen: true,
+            updatedAt: Date.now()
+        };
+
+        let roomState = { ...DEFAULT_ROOM_STATE };
+        let playersMap = {}; // { [playerId]: playerObj }
+
+        // Локальный BroadcastChannel для мгновенной синхронизации вкладок на одном ПК
+        const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`rzd_express_${ROOM_ID}`) : null;
+        let mqttClient = null;
+        let mqttConnected = false;
+        let brokerFallbackTimer = null;
+
+        function setSyncBadge(status, text) {
+            const styles = {
+                connecting: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                ok: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                error: 'bg-red-500/20 text-red-300 border-red-500/40'
+            };
+            const targets = [
+                { id: 'host-sync-badge', base: 'text-xs px-2.5 py-0.5 rounded-full border font-semibold' },
+                { id: 'player-sync-badge', base: 'inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full border font-semibold' },
+                { id: 'player-join-sync-badge', base: 'inline-block text-[11px] px-2.5 py-0.5 rounded-full border font-semibold' }
+            ];
+            targets.forEach(({ id, base }) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.textContent = text;
+                el.className = `${base} ${styles[status] || styles.connecting}`;
+            });
+        }
+
+        function postBC(msg) {
+            if (bc) {
+                try { bc.postMessage(msg); } catch (e) {}
+            }
+        }
+
+        function connectMqttBroker(brokerIdx) {
+            if (typeof mqtt === 'undefined') {
+                setSyncBadge('error', '🔴 Ошибка: библиотека MQTT не загрузилась');
+                return;
+            }
+
+            if (mqttClient) {
+                try { mqttClient.end(true); } catch (e) {}
+                mqttClient = null;
+            }
+
+            const broker = MQTT_BROKERS[brokerIdx % MQTT_BROKERS.length];
+            setSyncBadge('connecting', `🟡 Подключение (${broker.name})...`);
+
+            const clientId = `rzd_${MODE}_${ROOM_ID}_${Math.random().toString(16).slice(2, 9)}`;
+
+            // Если первый брокер не ответил за 5 секунд — переключаемся на резервный
+            clearTimeout(brokerFallbackTimer);
+            brokerFallbackTimer = setTimeout(() => {
+                if (!mqttConnected && brokerIdx < MQTT_BROKERS.length - 1) {
+                    currentBrokerIndex = brokerIdx + 1;
+                    connectMqttBroker(currentBrokerIndex);
+                }
+            }, 5000);
+
+            try {
+                mqttClient = mqtt.connect(broker.url, {
+                    clientId,
+                    clean: true,
+                    connectTimeout: 7000,
+                    reconnectPeriod: 2500,
+                    keepalive: 25
+                });
+
+                mqttClient.on('connect', () => {
+                    clearTimeout(brokerFallbackTimer);
+                    mqttConnected = true;
+                    setSyncBadge('ok', `🟢 Связь с сервером: ОК (${broker.name})`);
+
+                    mqttClient.subscribe([TOPIC_STATE, TOPIC_PLAYERS, TOPIC_CMD, TOPIC_CLEAR], { qos: 0 }, (err) => {
+                        if (err) {
+                            setSyncBadge('error', '🔴 Ошибка подписки');
+                            return;
+                        }
+                        if (MODE === 'host') {
+                            mqttPublish(TOPIC_STATE, roomState, true);
+                        } else {
+                            mqttPublish(TOPIC_CMD, { action: 'request_sync' }, false);
+                        }
+                    });
+                });
+
+                mqttClient.on('reconnect', () => {
+                    mqttConnected = false;
+                    setSyncBadge('connecting', `🟡 Переподключение (${broker.name})...`);
+                });
+
+                mqttClient.on('offline', () => {
+                    mqttConnected = false;
+                    setSyncBadge('error', '🔴 Нет связи с сервером');
+                });
+
+                mqttClient.on('error', () => {
+                    mqttConnected = false;
+                    setSyncBadge('error', '🔴 Ошибка связи');
+                });
+
+                mqttClient.on('message', (topic, messageBuffer) => {
+                    let payload = null;
+                    try {
+                        payload = JSON.parse(messageBuffer.toString());
+                    } catch (e) {
+                        return;
+                    }
+
+                    if (topic === TOPIC_STATE && payload) {
+                        if (MODE !== 'host') {
+                            applyRoomState(payload);
+                        }
+                    } else if (topic.startsWith(`${TOPIC_BASE}/players/`)) {
+                        const playerId = topic.split('/').pop();
+                        if (!payload || payload._deleted) {
+                            delete playersMap[playerId];
+                        } else {
+                            playersMap[playerId] = payload;
+                        }
+                        onStateUpdated();
+                    } else if (topic === TOPIC_CLEAR) {
+                        playersMap = {};
+                        onStateUpdated();
+                    } else if (topic === TOPIC_CMD && payload && payload.action === 'request_sync' && MODE === 'host') {
+                        mqttPublish(TOPIC_STATE, roomState, true);
+                        Object.values(playersMap).forEach(p => {
+                            mqttPublish(`${TOPIC_BASE}/players/${p.id}`, p, false);
+                        });
+                    }
+                });
+            } catch (err) {
+                setSyncBadge('error', '🔴 Ошибка запуска MQTT');
+            }
+        }
+
+        function initSync() {
+            if (bc) {
+                bc.onmessage = (ev) => {
+                    const msg = ev.data;
+                    if (!msg) return;
+                    if (msg.type === 'ROOM_STATE') {
+                        applyRoomState(msg.payload);
+                    } else if (msg.type === 'PLAYER_UPSERT') {
+                        playersMap[msg.payload.id] = msg.payload;
+                        onStateUpdated();
+                    } else if (msg.type === 'PLAYER_DELETE') {
+                        delete playersMap[msg.id];
+                        onStateUpdated();
+                    } else if (msg.type === 'PLAYERS_CLEAR') {
+                        playersMap = {};
+                        onStateUpdated();
+                    } else if (msg.type === 'REQUEST_SYNC' && MODE === 'host') {
+                        postBC({ type: 'ROOM_STATE', payload: roomState });
+                        Object.values(playersMap).forEach(p => postBC({ type: 'PLAYER_UPSERT', payload: p }));
+                    }
+                };
+                if (MODE !== 'host') {
+                    postBC({ type: 'REQUEST_SYNC' });
+                }
+            }
+
+            connectMqttBroker(currentBrokerIndex);
+        }
+
+        function mqttPublish(topic, data, retain = false) {
+            if (!mqttClient || !mqttConnected) return;
+            try {
+                mqttClient.publish(topic, JSON.stringify(data), { qos: 0, retain });
+            } catch (e) {}
+        }
+
+        function publishRoomState(partial) {
+            roomState = { ...roomState, ...partial, updatedAt: Date.now() };
+            applyRoomState(roomState);
+            postBC({ type: 'ROOM_STATE', payload: roomState });
+            mqttPublish(TOPIC_STATE, roomState, true);
+        }
+
+        function upsertPlayer(player) {
+            playersMap[player.id] = player;
+            onStateUpdated();
+            postBC({ type: 'PLAYER_UPSERT', payload: player });
+            mqttPublish(`${TOPIC_BASE}/players/${player.id}`, player, true);
+        }
+
+        function removePlayer(playerId) {
+            delete playersMap[playerId];
+            onStateUpdated();
+            postBC({ type: 'PLAYER_DELETE', id: playerId });
+            mqttPublish(`${TOPIC_BASE}/players/${playerId}`, { _deleted: true }, true);
+        }
+
+        function clearAllPlayers() {
+            const ids = Object.keys(playersMap);
+            playersMap = {};
+            onStateUpdated();
+            postBC({ type: 'PLAYERS_CLEAR' });
+            ids.forEach(id => mqttPublish(`${TOPIC_BASE}/players/${id}`, { _deleted: true }, true));
+            mqttPublish(TOPIC_CLEAR, { at: Date.now() }, false);
+        }
+
+        // =====================================================================
+        // 5. ПРИМЕНЕНИЕ СОСТОЯНИЯ И ВИЗУАЛЬНЫХ НАСТРОЕК
+        // =====================================================================
+        let prevStatus = 'waiting';
+        let prevCountdown = 3;
+
+        function applyRoomState(newState) {
+            roomState = { ...DEFAULT_ROOM_STATE, ...newState };
+
+            document.body.classList.remove('theme-rzd', 'theme-gold', 'theme-ice');
+            document.body.classList.add(`theme-${roomState.theme || 'rzd'}`);
+            document.documentElement.style.setProperty('--font-scale', roomState.fontScale || 1);
+
+            snowEnabled = !!roomState.snowEnabled;
+            sound.enabled = !!roomState.soundEnabled;
+            document.getElementById('snow-canvas').style.display = snowEnabled ? 'block' : 'none';
+
+            if (MODE === 'screen') {
+                if (roomState.status === 'countdown' && (prevStatus !== 'countdown' || prevCountdown !== roomState.countdown)) {
+                    sound.playCountdown(roomState.countdown);
+                }
+                if (roomState.status === 'racing' && prevStatus === 'countdown') {
+                    sound.playTrainHorn();
+                }
+                if (roomState.status === 'finished' && prevStatus !== 'finished') {
+                    sound.playFanfare();
+                    launchConfetti();
+                }
+            }
+
+            prevStatus = roomState.status;
+            prevCountdown = roomState.countdown;
+            onStateUpdated();
+        }
+
+        function getSortedPlayers() {
+            return Object.values(playersMap).sort((a, b) => {
+                if (a.finishedAt && b.finishedAt) return a.finishedAt - b.finishedAt;
+                if (a.finishedAt) return -1;
+                if (b.finishedAt) return 1;
+                return (b.progress || 0) - (a.progress || 0);
+            });
+        }
+
+        function onStateUpdated() {
+            if (MODE === 'host') renderHostView();
+            else if (MODE === 'screen') renderScreenView();
+            else if (MODE === 'player') renderPlayerView();
+        }
+
+        // =====================================================================
+        // 6. ЛОГИКА ПУЛЬТА ОПЕРАТОРА (HOST)
+        // =====================================================================
+        let countdownTimer = null;
+        let botInterval = null;
+
+        function initHostView() {
+            document.getElementById('view-host').classList.remove('hidden');
+            document.getElementById('host-room-code').textContent = ROOM_ID;
+
+            // Проверка на локальный запуск или песочницу
+            const href = window.location.href || '';
+            const isLocalOrSandbox =
+                window.location.protocol === 'file:' ||
+                href.includes('googleusercontent') ||
+                href.includes('srcdoc') ||
+                href.startsWith('blob:');
+            if (isLocalOrSandbox) {
+                document.getElementById('local-warning-banner').classList.remove('hidden');
+            }
+
+            const joinUrl = getJoinUrl();
+            document.getElementById('host-join-url').value = joinUrl;
+            renderQRCode(document.getElementById('host-qrcode'), joinUrl, 168);
+
+            // Кнопка копирования ссылки (document.execCommand для совместимости с iframe)
+            document.getElementById('btn-copy-url').onclick = () => {
+                const input = document.getElementById('host-join-url');
+                input.select();
+                try {
+                    document.execCommand('copy');
+                    showToast('Ссылка для участников скопирована!', 'success');
+                } catch (e) {
+                    showToast('Не удалось скопировать ссылку', 'error');
+                }
+            };
+
+            // Открыть второй экран
+            document.getElementById('btn-open-screen').onclick = () => {
+                const screenUrl = `${window.location.pathname}?mode=screen&room=${ROOM_ID}`;
+                window.open(screenUrl, `rzd_screen_${ROOM_ID}`, 'width=1280,height=720');
+            };
+
+            // Открыть вкладку игрока для теста
+            document.getElementById('btn-open-player-tab').onclick = () => {
+                const playerUrl = `${window.location.pathname}?mode=player&room=${ROOM_ID}`;
+                window.open(playerUrl, '_blank');
+            };
+
+            // Новая комната
+            document.getElementById('btn-new-room').onclick = () => {
+                const nextRoom = String(Math.floor(1000 + Math.random() * 9000));
+                window.location.href = `${window.location.pathname}?mode=host&room=${nextRoom}`;
+            };
+
+            // Старт гонки (3-2-1)
+            document.getElementById('btn-start-race').onclick = () => {
+                if (Object.keys(playersMap).length === 0) {
+                    showToast('Добавьте участников или 6 ботов перед стартом!', 'error');
+                    return;
+                }
+                if (roomState.status === 'paused') {
+                    publishRoomState({ status: 'racing' });
+                    startBotLoop();
+                    return;
+                }
+                clearInterval(countdownTimer);
+                let count = 3;
+                publishRoomState({ status: 'countdown', countdown: count });
+                countdownTimer = setInterval(() => {
+                    count--;
+                    if (count > 0) {
+                        publishRoomState({ status: 'countdown', countdown: count });
+                    } else {
+                        clearInterval(countdownTimer);
+                        publishRoomState({ status: 'racing', countdown: 0 });
+                        startBotLoop();
+                    }
+                }, 1000);
+            };
+
+            // Пауза
+            document.getElementById('btn-pause-race').onclick = () => {
+                clearInterval(countdownTimer);
+                stopBotLoop();
+                if (roomState.status === 'racing') {
+                    publishRoomState({ status: 'paused' });
+                    showToast('Гонка на паузе');
+                }
+            };
+
+            // Сброс / Новый заезд
+            document.getElementById('btn-reset-race').onclick = () => {
+                clearInterval(countdownTimer);
+                stopBotLoop();
+                Object.values(playersMap).forEach(p => {
+                    upsertPlayer({ ...p, progress: 0, finishedAt: null, shakes: 0 });
+                });
+                publishRoomState({ status: 'waiting', countdown: 3 });
+                showToast('Заезд сброшен! Все на старте.', 'success');
+            };
+
+            // Очистить всех игроков
+            document.getElementById('btn-clear-players').onclick = async () => {
+                const ok = await showConfirm('Очистить всех игроков?', 'Все подключённые участники и боты будут удалены из комнаты.');
+                if (ok) {
+                    stopBotLoop();
+                    clearAllPlayers();
+                    publishRoomState({ status: 'waiting', countdown: 3 });
+                    showToast('Список участников очищен');
+                }
+            };
+
+            // Ползунок чувствительности / длительности
+            const sliderStep = document.getElementById('slider-step');
+            sliderStep.oninput = () => {
+                const val = parseFloat(sliderStep.value);
+                updateStepBadge(val);
+                publishRoomState({ stepPercent: val });
+            };
+
+            // Панель форматирования стиля
+            document.getElementById('input-title').oninput = (e) => publishRoomState({ title: e.target.value });
+            document.getElementById('input-subtitle').oninput = (e) => publishRoomState({ subtitle: e.target.value });
+            document.getElementById('select-theme').onchange = (e) => publishRoomState({ theme: e.target.value });
+            document.getElementById('select-vehicle').onchange = (e) => publishRoomState({ vehicle: e.target.value });
+            document.getElementById('slider-font').oninput = (e) => {
+                const v = parseFloat(e.target.value);
+                document.getElementById('font-scale-val').textContent = Math.round(v * 100) + '%';
+                publishRoomState({ fontScale: v });
+            };
+            document.getElementById('toggle-snow').onchange = (e) => publishRoomState({ snowEnabled: e.target.checked });
+            document.getElementById('toggle-sound').onchange = (e) => publishRoomState({ soundEnabled: e.target.checked });
+            document.getElementById('toggle-screen-qr').onchange = (e) => publishRoomState({ showQrOnScreen: e.target.checked });
+
+            // Добавить 6 ботов
+            document.getElementById('btn-add-bots').onclick = () => {
+                const existingCount = Object.keys(playersMap).length;
+                for (let i = 0; i < 6; i++) {
+                    const idx = existingCount + i;
+                    const id = 'bot_' + Date.now() + '_' + i;
+                    upsertPlayer({
+                        id,
+                        roomId: ROOM_ID,
+                        name: BOT_NAMES[idx % BOT_NAMES.length] + (idx >= BOT_NAMES.length ? ` #${idx + 1}` : ''),
+                        color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+                        progress: 0,
+                        finishedAt: null,
+                        isBot: true,
+                        shakes: 0,
+                        lastShakeAt: 0
+                    });
+                }
+                showToast('Добавлено 6 ботов для теста!', 'success');
+            };
+
+            renderHostView();
+        }
+
+        function updateStepBadge(val) {
+            document.getElementById('step-value-text').textContent = val.toFixed(2) + '%';
+            const badge = document.getElementById('step-label-badge');
+            if (val >= 1.8) badge.textContent = 'Спринт (~30 сек)';
+            else if (val >= 0.9) badge.textContent = 'Стандарт (~1 мин)';
+            else if (val >= 0.45) badge.textContent = 'Марафон (~2 мин)';
+            else badge.textContent = 'Ультра (~3 мин)';
+        }
+
+        function startBotLoop() {
+            stopBotLoop();
+            botInterval = setInterval(() => {
+                if (roomState.status !== 'racing') return;
+                if (!document.getElementById('toggle-bot-shake').checked) return;
+
+                const players = Object.values(playersMap);
+                if (players.length === 0) return;
+
+                players.forEach(p => {
+                    if (p.isBot && !p.finishedAt) {
+                        if (Math.random() < 0.72) {
+                            const delta = (roomState.stepPercent || 1.0) * (0.7 + Math.random() * 0.7);
+                            const nextProg = Math.min(100, (p.progress || 0) + delta);
+                            const finishedAt = nextProg >= 100 ? Date.now() : null;
+                            upsertPlayer({ ...p, progress: nextProg, finishedAt, shakes: (p.shakes || 0) + 1 });
+                        }
+                    }
+                });
+
+                checkRaceFinish();
+            }, 220);
+        }
+
+        function stopBotLoop() {
+            if (botInterval) {
+                clearInterval(botInterval);
+                botInterval = null;
+            }
+        }
+
+        function checkRaceFinish() {
+            if (MODE !== 'host' || roomState.status !== 'racing') return;
+            const players = Object.values(playersMap);
+            if (players.length === 0) return;
+            const finishedCount = players.filter(p => p.finishedAt).length;
+            if (finishedCount === players.length) {
+                stopBotLoop();
+                publishRoomState({ status: 'finished' });
+            }
+        }
+
+        function renderHostView() {
+            const statusLabels = {
+                waiting: ['ОЖИДАНИЕ', 'bg-slate-700 text-slate-200'],
+                countdown: ['ОТСЧЁТ...', 'bg-amber-500/20 text-amber-300 border border-amber-500/40'],
+                racing: ['ИДЁТ ГОНКА!', 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'],
+                paused: ['ПАУЗА', 'bg-amber-600/30 text-amber-200'],
+                finished: ['ФИНИШ!', 'bg-yellow-500/20 text-yellow-300 border border-yellow-400/50']
+            };
+            const pill = document.getElementById('host-status-pill');
+            const [label, cls] = statusLabels[roomState.status] || statusLabels.waiting;
+            pill.textContent = label;
+            pill.className = `px-3 py-1 rounded-full text-xs font-bold ${cls}`;
+
+            const sorted = getSortedPlayers();
+            document.getElementById('host-player-count').textContent = sorted.length;
+
+            const listEl = document.getElementById('host-players-list');
+            if (sorted.length === 0) {
+                listEl.innerHTML = `<div class="col-span-2 text-center py-10 text-slate-400 text-sm">Пока нет участников. Отсканируйте QR-код или нажмите «+ Добавить 6 ботов».</div>`;
+                return;
+            }
+
+            listEl.innerHTML = sorted.map((p, idx) => {
+                const pct = Math.round(p.progress || 0);
+                return `
+                <div class="bg-slate-900/75 border border-white/10 rounded-xl p-3 flex flex-col gap-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-black text-slate-950 shrink-0" style="background:${p.color}">${idx + 1}</span>
+                            <span class="font-bold text-sm text-white truncate">${escapeHtml(p.name)}</span>
+                            ${p.isBot ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">БОТ</span>' : ''}
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="font-mono text-xs font-bold text-yellow-400">${pct}%</span>
+                            <button data-del-id="${p.id}" class="text-slate-400 hover:text-red-400 text-xs px-1.5 py-0.5 rounded hover:bg-red-500/10" title="Удалить">✕</button>
+                        </div>
+                    </div>
+                    <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-150" style="width:${pct}%; background:${p.color}"></div>
+                    </div>
+                </div>`;
+            }).join('');
+
+            listEl.querySelectorAll('[data-del-id]').forEach(btn => {
+                btn.onclick = () => removePlayer(btn.getAttribute('data-del-id'));
+            });
+
+            checkRaceFinish();
+        }
+
+        // =====================================================================
+        // 7. ЛОГИКА ВТОРОГО ЭКРАНА / ЭКРАНА ЗАЛА (SCREEN)
+        // =====================================================================
+        function initScreenView() {
+            document.getElementById('view-screen').classList.remove('hidden');
+            document.getElementById('screen-room-code').textContent = ROOM_ID;
+
+            renderQRCode(document.getElementById('screen-qrcode'), getJoinUrl(), 196);
+
+            document.getElementById('btn-fullscreen').onclick = () => {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(() => {});
+                } else {
+                    document.exitFullscreen().catch(() => {});
+                }
+            };
+
+            // Горячая клавиша Q / Й для показа/скрытия QR-кода на втором экране
+            window.addEventListener('keydown', (e) => {
+                if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
+                    roomState.showQrOnScreen = !roomState.showQrOnScreen;
+                    const qrPanel = document.getElementById('screen-qr-panel');
+                    if (qrPanel) qrPanel.style.display = roomState.showQrOnScreen ? 'flex' : 'none';
+                }
+            });
+
+            renderScreenView();
+        }
+
+        function renderScreenView() {
+            document.getElementById('screen-title').textContent = roomState.title || 'НОВОГОДНИЙ ЭКСПРЕСС РЖД';
+            document.getElementById('screen-subtitle').textContent = roomState.subtitle || 'Гонка саней Деда Мороза';
+
+            const qrPanel = document.getElementById('screen-qr-panel');
+            qrPanel.style.display = roomState.showQrOnScreen ? 'flex' : 'none';
+
+            const players = Object.values(playersMap);
+            const sorted = getSortedPlayers();
+            document.getElementById('screen-player-count').textContent = players.length;
+
+            // Обратный отсчёт
+            const cdOverlay = document.getElementById('screen-countdown-overlay');
+            if (roomState.status === 'countdown') {
+                cdOverlay.classList.remove('hidden');
+                cdOverlay.classList.add('flex');
+                const cdNum = document.getElementById('screen-countdown-num');
+                if (cdNum.textContent !== String(roomState.countdown)) {
+                    cdNum.textContent = roomState.countdown;
+                    cdNum.classList.remove('countdown-pop');
+                    void cdNum.offsetWidth;
+                    cdNum.classList.add('countdown-pop');
+                }
+            } else {
+                cdOverlay.classList.add('hidden');
+                cdOverlay.classList.remove('flex');
+            }
+
+            // Подиум финиша
+            const podiumOverlay = document.getElementById('screen-podium-overlay');
+            if (roomState.status === 'finished' && sorted.length > 0) {
+                podiumOverlay.classList.remove('hidden');
+                podiumOverlay.classList.add('flex');
+                renderPodium(sorted);
+            } else {
+                podiumOverlay.classList.add('hidden');
+                podiumOverlay.classList.remove('flex');
+            }
+
+            // Отрисовка дорожек (автомасштабирование высоты под 6–12+ игроков)
+            const container = document.getElementById('screen-lanes-container');
+            const emptyState = document.getElementById('screen-empty-state');
+
+            if (players.length === 0) {
+                container.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            const count = players.length;
+            const vehicleSize = count <= 6 ? 54 : count <= 9 ? 42 : 34;
+            const nameSize = count <= 6 ? 'text-sm sm:text-base' : count <= 9 ? 'text-xs sm:text-sm' : 'text-xs';
+
+            const rankMap = {};
+            sorted.forEach((p, i) => { rankMap[p.id] = i + 1; });
+
+            container.innerHTML = players.map(p => {
+                const pct = Math.min(100, Math.max(0, p.progress || 0));
+                const leftPct = (pct * 0.86).toFixed(2);
+                const rank = rankMap[p.id];
+                const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+
+                return `
+                <div class="railway-lane flex-1 min-h-[38px] px-3">
+                    <div class="railway-tracks"></div>
+                    <div class="progress-trail" style="width: ${pct}%; background: linear-gradient(90deg, transparent, ${p.color});"></div>
+
+                    <div class="relative z-20 flex items-center gap-2 bg-slate-950/80 px-2.5 py-1 rounded-lg border border-white/15 shadow">
+                        <span class="font-bold text-yellow-400 text-xs">${medal}</span>
+                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                        <span class="font-display font-bold ${nameSize} text-white whitespace-nowrap">${escapeHtml(p.name)}</span>
+                    </div>
+
+                    <div class="vehicle-wrapper" style="left: ${leftPct}%;">
+                        ${getVehicleSVG(roomState.vehicle, p.color, vehicleSize)}
+                    </div>
+
+                    <div class="ml-auto relative z-20 font-mono font-bold text-xs text-slate-200 bg-slate-950/70 px-2 py-0.5 rounded-md">
+                        ${Math.round(pct)}%
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function renderPodium(sorted) {
+            const top3El = document.getElementById('podium-top3');
+            const order = [1, 0, 2]; // 2-е место слева, 1-е в центре, 3-е справа
+            const heights = ['h-28', 'h-36', 'h-24'];
+            const medals = ['🥈', '🥇', '🥉'];
+            const borders = ['border-slate-300', 'border-yellow-400', 'border-amber-600'];
+
+            top3El.innerHTML = order.map((idx, col) => {
+                const p = sorted[idx];
+                if (!p) return `<div></div>`;
+                return `
+                <div class="flex flex-col items-center">
+                    <div class="text-3xl sm:text-4xl mb-1">${medals[col]}</div>
+                    <div class="font-display font-extrabold text-sm sm:text-lg text-white truncate max-w-full mb-2">${escapeHtml(p.name)}</div>
+                    <div class="w-full ${heights[col]} rounded-t-2xl bg-gradient-to-t from-slate-900 to-slate-800 border-t-4 ${borders[col]} flex flex-col items-center justify-center p-2 shadow-xl">
+                        <span class="font-display font-black text-2xl text-yellow-400">${idx + 1}</span>
+                        <span class="text-xs text-slate-300 font-mono">${Math.round(p.progress || 0)}%</span>
+                    </div>
+                </div>`;
+            }).join('');
+
+            const fullEl = document.getElementById('podium-full-list');
+            fullEl.innerHTML = sorted.map((p, i) => `
+                <div class="flex items-center justify-between py-1.5 px-2 border-b border-white/5 last:border-0 text-sm">
+                    <div class="flex items-center gap-2">
+                        <span class="font-mono font-bold text-yellow-400 w-6">${i + 1}.</span>
+                        <span class="w-2.5 h-2.5 rounded-full" style="background:${p.color}"></span>
+                        <span class="font-semibold text-white">${escapeHtml(p.name)}</span>
+                    </div>
+                    <span class="font-mono text-xs text-slate-300">${Math.round(p.progress || 0)}%</span>
+                </div>
+            `).join('');
+        }
+
+        // =====================================================================
+        // 8. ЛОГИКА ЭКРАНА УЧАСТНИКА НА СМАРТФОНЕ (PLAYER)
+        // =====================================================================
+        let myPlayerId = null;
+        let lastShakeTime = 0;
+        let lastAccel = { x: null, y: null, z: null };
+        let lastSyncWrite = 0;
+        let motionListenerAttached = false;
+
+        function initPlayerView() {
+            document.getElementById('view-player').classList.remove('hidden');
+            document.getElementById('player-room-code').textContent = ROOM_ID;
+
+            const btnJoin = document.getElementById('btn-player-join');
+            const nameInput = document.getElementById('player-name-input');
+
+            // Подставляем сохранённое имя, если участник уже играл
+            try {
+                const savedName = localStorage.getItem('rzd_player_name');
+                if (savedName) nameInput.value = savedName;
+            } catch (e) {}
+
+            btnJoin.onclick = async () => {
+                const name = nameInput.value.trim();
+                if (!name) {
+                    showToast('Введите ваше имя!', 'error');
+                    return;
+                }
+                try { localStorage.setItem('rzd_player_name', name); } catch (e) {}
+
+                sound.init();
+
+                // На iOS запрашиваем права на акселерометр прямо по клику на «ПОЕХАЛИ!»
+                if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                    await requestIOSMotionPermission(true);
+                }
+
+                myPlayerId = 'p_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+                const color = PLAYER_COLORS[Object.keys(playersMap).length % PLAYER_COLORS.length];
+
+                const playerObj = {
+                    id: myPlayerId,
+                    roomId: ROOM_ID,
+                    name,
+                    color,
+                    progress: 0,
+                    finishedAt: null,
+                    isBot: false,
+                    shakes: 0,
+                    lastShakeAt: 0
+                };
+
+                upsertPlayer(playerObj);
+
+                document.getElementById('player-join-card').classList.add('hidden');
+                document.getElementById('player-game-card').classList.remove('hidden');
+                document.getElementById('player-display-name').textContent = name;
+                document.getElementById('player-header-bar').style.borderLeftColor = color;
+
+                setupMotionSensor();
+                renderPlayerView();
+            };
+
+            const shakeBtn = document.getElementById('btn-player-shake');
+            shakeBtn.addEventListener('click', () => triggerShake(1.0));
+
+            document.getElementById('btn-enable-motion').onclick = () => requestIOSMotionPermission(false);
+        }
+
+        function attachMotionListener() {
+            if (motionListenerAttached) return;
+            window.addEventListener('devicemotion', handleDeviceMotion);
+            motionListenerAttached = true;
+        }
+
+        function setupMotionSensor() {
+            const sensorText = document.getElementById('sensor-status-text');
+            if (typeof DeviceMotionEvent === 'undefined') {
+                sensorText.textContent = 'Датчик недоступен — жмите кнопку!';
+                sensorText.className = 'text-amber-400';
+                return;
+            }
+            if (motionListenerAttached) {
+                sensorText.textContent = 'Акселерометр активен ⚡';
+                sensorText.className = 'text-emerald-400';
+                document.getElementById('btn-enable-motion').classList.add('hidden');
+                return;
+            }
+            if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                document.getElementById('btn-enable-motion').classList.remove('hidden');
+                sensorText.textContent = 'Нажмите «Разрешить датчик» (iOS)';
+                sensorText.className = 'text-amber-300';
+            } else {
+                attachMotionListener();
+                sensorText.textContent = 'Акселерометр активен ⚡';
+                sensorText.className = 'text-emerald-400';
+            }
+        }
+
+        async function requestIOSMotionPermission(silent = false) {
+            try {
+                const res = await DeviceMotionEvent.requestPermission();
+                if (res === 'granted') {
+                    attachMotionListener();
+                    document.getElementById('btn-enable-motion').classList.add('hidden');
+                    document.getElementById('sensor-status-text').textContent = 'Акселерометр активен ⚡';
+                    document.getElementById('sensor-status-text').className = 'text-emerald-400';
+                    if (!silent) showToast('Датчик тряски подключён!', 'success');
+                } else if (!silent) {
+                    showToast('Доступ отклонён — используйте большую кнопку!', 'error');
+                }
+            } catch (e) {
+                if (!silent) showToast('Используйте большую кнопку на экране', 'info');
+            }
+        }
+
+        function handleDeviceMotion(event) {
+            const acc = event.accelerationIncludingGravity || event.acceleration;
+            if (!acc) return;
+            const x = acc.x || 0;
+            const y = acc.y || 0;
+            const z = acc.z || 0;
+
+            if (lastAccel.x !== null) {
+                const dx = Math.abs(x - lastAccel.x);
+                const dy = Math.abs(y - lastAccel.y);
+                const dz = Math.abs(z - lastAccel.z);
+                const delta = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+                const meter = Math.min(100, Math.round((delta / 22) * 100));
+                document.getElementById('shake-meter-bar').style.width = meter + '%';
+
+                if (delta > 11.0) {
+                    triggerShake(1.0);
+                }
+            }
+            lastAccel = { x, y, z };
+        }
+
+        function triggerShake(multiplier = 1.0) {
+            if (!myPlayerId || !playersMap[myPlayerId]) return;
+            const now = Date.now();
+            if (now - lastShakeTime < 110) return;
+            lastShakeTime = now;
+
+            const meterEl = document.getElementById('shake-meter-bar');
+            meterEl.style.width = '100%';
+            setTimeout(() => { meterEl.style.width = '15%'; }, 140);
+
+            if (roomState.status !== 'racing') return;
+
+            const me = playersMap[myPlayerId];
+            if (me.finishedAt) return;
+
+            const step = (roomState.stepPercent || 1.0) * multiplier;
+            const nextProg = Math.min(100, (me.progress || 0) + step);
+            const finishedAt = nextProg >= 100 ? now : null;
+
+            const updated = {
+                ...me,
+                progress: nextProg,
+                finishedAt,
+                shakes: (me.shakes || 0) + 1,
+                lastShakeAt: now
+            };
+
+            playersMap[myPlayerId] = updated;
+            renderPlayerView();
+            postBC({ type: 'PLAYER_UPSERT', payload: updated });
+
+            if (updated.shakes % 5 === 0) sound.playJingleBell();
+            if (finishedAt) {
+                sound.playFanfare();
+                if (navigator.vibrate) navigator.vibrate([120, 60, 200]);
+            }
+
+            // Троттлинг отправки в MQTT (раз в 140 мс или сразу при финише)
+            if (finishedAt || now - lastSyncWrite > 140) {
+                lastSyncWrite = now;
+                mqttPublish(`${TOPIC_BASE}/players/${myPlayerId}`, updated, true);
+            }
+        }
+
+        function renderPlayerView() {
+            if (!myPlayerId || !playersMap[myPlayerId]) return;
+            const me = playersMap[myPlayerId];
+            const pct = Math.round(me.progress || 0);
+
+            document.getElementById('player-progress-pct').textContent = pct + '%';
+            document.getElementById('player-progress-bar').style.width = pct + '%';
+
+            const sorted = getSortedPlayers();
+            const myRank = sorted.findIndex(p => p.id === myPlayerId) + 1;
+            document.getElementById('player-rank-text').textContent = myRank > 0 ? `#${myRank} из ${sorted.length}` : '—';
+
+            const statusEl = document.getElementById('player-status-text');
+            const shakeBtn = document.getElementById('btn-player-shake');
+
+            if (me.finishedAt) {
+                statusEl.textContent = `🏆 ФИНИШ! Ваше место: #${myRank}`;
+                statusEl.className = 'text-xs font-bold text-emerald-400';
+                shakeBtn.classList.remove('shake-btn-active');
+            } else if (roomState.status === 'racing') {
+                statusEl.textContent = '🔥 ГОНКА ИДЁТ! ТРЯСИТЕ ТЕЛЕФОН!';
+                statusEl.className = 'text-xs font-bold text-emerald-400';
+                shakeBtn.classList.add('shake-btn-active');
+            } else if (roomState.status === 'countdown') {
+                statusEl.textContent = `⏳ Старт через ${roomState.countdown}...`;
+                statusEl.className = 'text-xs font-bold text-yellow-300';
+                shakeBtn.classList.remove('shake-btn-active');
+            } else if (roomState.status === 'paused') {
+                statusEl.textContent = '⏸ Гонка на паузе';
+                statusEl.className = 'text-xs font-bold text-amber-300';
+                shakeBtn.classList.remove('shake-btn-active');
+            } else {
+                statusEl.textContent = 'Ожидание команды оператора...';
+                statusEl.className = 'text-xs font-semibold text-slate-300';
+                shakeBtn.classList.remove('shake-btn-active');
+            }
+        }
+
+        // =====================================================================
+        // 9. АНИМАЦИЯ СНЕГА, ГИРЛЯНДЫ И КОНФЕТТИ
+        // =====================================================================
+        let snowEnabled = true;
+
+        function initGarland() {
+            const bar = document.getElementById('garland-bar');
+            const count = Math.max(16, Math.floor(window.innerWidth / 48));
+            for (let i = 0; i < count; i++) {
+                const bulb = document.createElement('div');
+                bulb.className = 'bulb';
+                bar.appendChild(bulb);
+            }
+        }
+
+        function initSnow() {
+            const canvas = document.getElementById('snow-canvas');
+            const ctx = canvas.getContext('2d');
+            let flakes = [];
+
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                flakes = Array.from({ length: 85 }, () => ({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    r: 1.2 + Math.random() * 2.8,
+                    s: 0.6 + Math.random() * 1.4,
+                    d: Math.random() * Math.PI * 2
+                }));
+            }
+            resize();
+            window.addEventListener('resize', resize);
+
+            function loop() {
+                if (snowEnabled) {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+                    ctx.beginPath();
+                    flakes.forEach(f => {
+                        f.y += f.s;
+                        f.x += Math.sin(f.d) * 0.5;
+                        f.d += 0.015;
+                        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
+                        ctx.moveTo(f.x, f.y);
+                        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                    });
+                    ctx.fill();
+                }
+                requestAnimationFrame(loop);
+            }
+            loop();
+        }
+
+        function launchConfetti() {
+            const canvas = document.getElementById('confetti-canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            const pieces = Array.from({ length: 140 }, () => ({
+                x: Math.random() * canvas.width,
+                y: -20 - Math.random() * 200,
+                w: 7 + Math.random() * 6,
+                h: 4 + Math.random() * 5,
+                c: PLAYER_COLORS[Math.floor(Math.random() * PLAYER_COLORS.length)],
+                vy: 2.5 + Math.random() * 3.5,
+                vx: (Math.random() - 0.5) * 3,
+                rot: Math.random() * 360,
+                vr: (Math.random() - 0.5) * 8
+            }));
+
+            let frame = 0;
+            function step() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                pieces.forEach(p => {
+                    p.y += p.vy;
+                    p.x += p.vx;
+                    p.rot += p.vr;
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate((p.rot * Math.PI) / 180);
+                    ctx.fillStyle = p.c;
+                    ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+                    ctx.restore();
+                });
+                frame++;
+                if (frame < 240) requestAnimationFrame(step);
+                else ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            step();
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        // =====================================================================
+        // 10. ЗАПУСК ПРИЛОЖЕНИЯ
+        // =====================================================================
+        window.onload = () => {
+            initGarland();
+            initSnow();
+
+            if (MODE === 'host') initHostView();
+            else if (MODE === 'screen') initScreenView();
+            else initPlayerView();
+
+            initSync();
+        };
+    </script>
+</body>
+</html>
